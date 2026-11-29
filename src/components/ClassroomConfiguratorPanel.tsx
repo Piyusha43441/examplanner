@@ -29,9 +29,24 @@ export function ClassroomConfiguratorPanel({
   );
 
   // Simple Mode Inputs
-  const [simpleRooms, setSimpleRooms] = useState(classrooms.length || 5);
-  const [simpleRows, setSimpleRows] = useState(classrooms[0]?.rows || 3);
-  const [simpleBenches, setSimpleBenches] = useState(classrooms[0]?.benchesPerRow || 10);
+  const initialRooms = Math.min(500, Math.max(1, classrooms.length || 5));
+  const initialDefaultRows = classrooms[0]?.rows || 3;
+  const initialDefaultBenches = classrooms[0]?.benchesPerRow || 10;
+
+  const [simpleRooms, setSimpleRooms] = useState(initialRooms);
+  const [simpleRoomsInput, setSimpleRoomsInput] = useState(String(initialRooms));
+  const [simpleRows, setSimpleRows] = useState(initialDefaultRows);
+  const [simpleRowsInput, setSimpleRowsInput] = useState(String(initialDefaultRows));
+  const [simpleBenches, setSimpleBenches] = useState(initialDefaultBenches);
+  const [simpleBenchesInput, setSimpleBenchesInput] = useState(String(initialDefaultBenches));
+  const [simpleRoomConfigs, setSimpleRoomConfigs] = useState<
+    Array<{ rows: number; benchesPerRow: number; rowsDraft?: string; benchesDraft?: string }>
+  >(() =>
+    Array.from({ length: initialRooms }, (_, idx) => ({
+      rows: classrooms[idx]?.rows || initialDefaultRows,
+      benchesPerRow: classrooms[idx]?.benchesPerRow || initialDefaultBenches
+    }))
+  );
 
   // Selected room for visual layout preview
   const [previewRoomId, setPreviewRoomId] = useState<string>(classrooms[0]?.id || '');
@@ -46,8 +61,92 @@ export function ClassroomConfiguratorPanel({
     [classrooms, previewRoomId]
   );
 
+  const handleSimpleRoomsCountChange = (rawValue: string) => {
+    setSimpleRoomsInput(rawValue);
+    if (rawValue.trim() === '') return;
+    const parsed = Math.floor(Number(rawValue));
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const nextCount = Math.min(500, parsed);
+    setSimpleRooms(nextCount);
+    setSimpleRoomConfigs((prev) =>
+      Array.from({ length: Math.max(prev.length, nextCount) }, (_, idx) =>
+        prev[idx] ? prev[idx] : { rows: simpleRows, benchesPerRow: simpleBenches }
+      )
+    );
+  };
+
+  const handleSimpleDefaultRowsChange = (rawValue: string) => {
+    setSimpleRowsInput(rawValue);
+    if (rawValue.trim() === '') return;
+    const parsed = Math.floor(Number(rawValue));
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const nextRows = Math.min(100, parsed);
+    setSimpleRows(nextRows);
+    setSimpleRoomConfigs((prev) =>
+      prev.map((cfg) => ({ ...cfg, rows: nextRows, rowsDraft: undefined }))
+    );
+  };
+
+  const handleSimpleDefaultBenchesChange = (rawValue: string) => {
+    setSimpleBenchesInput(rawValue);
+    if (rawValue.trim() === '') return;
+    const parsed = Math.floor(Number(rawValue));
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const nextBenches = Math.min(100, parsed);
+    setSimpleBenches(nextBenches);
+    setSimpleRoomConfigs((prev) =>
+      prev.map((cfg) => ({ ...cfg, benchesPerRow: nextBenches, benchesDraft: undefined }))
+    );
+  };
+
+  const updateSimpleRoomField = (
+    index: number,
+    field: 'rows' | 'benchesPerRow',
+    rawValue: string
+  ) => {
+    const draftKey = field === 'rows' ? 'rowsDraft' : 'benchesDraft';
+    setSimpleRoomConfigs((prev) =>
+      prev.map((cfg, idx) => {
+        if (idx !== index) return cfg;
+        if (rawValue.trim() === '') {
+          return { ...cfg, [draftKey]: '' };
+        }
+        const parsed = Math.floor(Number(rawValue));
+        if (!Number.isFinite(parsed) || parsed < 1) {
+          return { ...cfg, [draftKey]: rawValue };
+        }
+        const clamped = Math.min(100, parsed);
+        return { ...cfg, [field]: clamped, [draftKey]: rawValue };
+      })
+    );
+  };
+
+  const clearSimpleRoomDraft = (index: number, field: 'rows' | 'benchesPerRow') => {
+    const draftKey = field === 'rows' ? 'rowsDraft' : 'benchesDraft';
+    setSimpleRoomConfigs((prev) =>
+      prev.map((cfg, idx) => (idx === index ? { ...cfg, [draftKey]: undefined } : cfg))
+    );
+  };
+
+  const simpleTotalBenches = useMemo(
+    () =>
+      simpleRoomConfigs
+        .slice(0, simpleRooms)
+        .reduce((sum, cfg) => sum + cfg.rows * cfg.benchesPerRow, 0),
+    [simpleRoomConfigs, simpleRooms]
+  );
+
   const handleApplySimple = () => {
-    const generated = generateSimpleClassrooms(simpleRooms, simpleRows, simpleBenches);
+    const baseGenerated = generateSimpleClassrooms(simpleRooms, simpleRows, simpleBenches);
+    const generated = baseGenerated.map((room, idx) => {
+      const custom = simpleRoomConfigs[idx];
+      if (!custom) return room;
+      return {
+        ...room,
+        rows: Math.max(1, Math.floor(custom.rows)),
+        benchesPerRow: Math.max(1, Math.floor(custom.benchesPerRow))
+      };
+    });
     onChange(generated);
     if (generated[0]) setPreviewRoomId(generated[0].id);
   };
@@ -181,7 +280,7 @@ export function ClassroomConfiguratorPanel({
           <div>
             <h4 className="text-sm font-semibold text-slate-900">Uniform Classroom Generator</h4>
             <p className="text-xs text-slate-500 mt-0.5">
-              Automatically creates Classroom 1 through Classroom N with identical row and bench layouts.
+              Enter the number of classrooms to generate Classroom 1 through Classroom N, then adjust each class&apos;s rows and benches below if needed.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -193,8 +292,9 @@ export function ClassroomConfiguratorPanel({
                 type="number"
                 min={1}
                 max={500}
-                value={simpleRooms}
-                onChange={(e) => setSimpleRooms(Math.max(1, Number(e.target.value)))}
+                value={simpleRoomsInput}
+                onChange={(e) => handleSimpleRoomsCountChange(e.target.value)}
+                onBlur={() => setSimpleRoomsInput(String(simpleRooms))}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -206,8 +306,9 @@ export function ClassroomConfiguratorPanel({
                 type="number"
                 min={1}
                 max={100}
-                value={simpleRows}
-                onChange={(e) => setSimpleRows(Math.max(1, Number(e.target.value)))}
+                value={simpleRowsInput}
+                onChange={(e) => handleSimpleDefaultRowsChange(e.target.value)}
+                onBlur={() => setSimpleRowsInput(String(simpleRows))}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -219,17 +320,92 @@ export function ClassroomConfiguratorPanel({
                 type="number"
                 min={1}
                 max={100}
-                value={simpleBenches}
-                onChange={(e) => setSimpleBenches(Math.max(1, Number(e.target.value)))}
+                value={simpleBenchesInput}
+                onChange={(e) => handleSimpleDefaultBenchesChange(e.target.value)}
+                onBlur={() => setSimpleBenchesInput(String(simpleBenches))}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
           </div>
 
+          {/* Per-Class Row & Bench Box (Class 1 to Class N) */}
+          {simpleRooms > 0 && (
+            <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h5 className="text-xs font-semibold text-slate-900">
+                    Class 1 to Class {simpleRooms} — Rows &amp; Benches
+                  </h5>
+                  <p className="text-[11px] text-slate-500">
+                    Enter exact rows and benches per row for each class below to make capacity accurate.
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                  {simpleRooms} {simpleRooms === 1 ? 'class' : 'classes'}
+                </span>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {simpleRoomConfigs.slice(0, simpleRooms).map((cfg, idx) => {
+                  const classBenches = cfg.rows * cfg.benchesPerRow;
+                  return (
+                    <div
+                      key={idx}
+                      className="border border-slate-200 rounded-lg p-3 bg-slate-50/70 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          Class {idx + 1}
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                          {classBenches}b · {classBenches * seatingMode}s
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                            Rows
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            aria-label={`Class ${idx + 1} Rows`}
+                            value={cfg.rowsDraft ?? String(cfg.rows)}
+                            onChange={(e) => updateSimpleRoomField(idx, 'rows', e.target.value)}
+                            onBlur={() => clearSimpleRoomDraft(idx, 'rows')}
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                            Benches/Row
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            aria-label={`Class ${idx + 1} Benches per Row`}
+                            value={cfg.benchesDraft ?? String(cfg.benchesPerRow)}
+                            onChange={(e) =>
+                              updateSimpleRoomField(idx, 'benchesPerRow', e.target.value)
+                            }
+                            onBlur={() => clearSimpleRoomDraft(idx, 'benchesPerRow')}
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-600 font-mono tabular-nums">
-              Generates {simpleRooms} classrooms · {simpleRooms * simpleRows * simpleBenches} total benches ·{' '}
-              {simpleRooms * simpleRows * simpleBenches * seatingMode} total seats
+              Generates {simpleRooms} classrooms · {simpleTotalBenches} total benches ·{' '}
+              {simpleTotalBenches * seatingMode} total seats
             </div>
             <button
               type="button"
